@@ -1,8 +1,43 @@
 diff --git a/dist/live-checkpoint-ClPCSdrW.js b/dist/live-checkpoint-ClPCSdrW.js
-index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73ee2ad1626 100644
+index 243c9d13bcba520923b63adfddad75cf2d94362d..d53187ddda17d91b3e74a99b6237359be03932e4 100644
 --- a/dist/live-checkpoint-ClPCSdrW.js
 +++ b/dist/live-checkpoint-ClPCSdrW.js
-@@ -1532,7 +1532,7 @@ const ZED_TAG_KEYS = /* @__PURE__ */ new Set([
+@@ -961,6 +961,17 @@ function extractRuntimeSessionId(meta) {
+ }
+ //#endregion
+ //#region src/session/persistence/serialize.ts
++// CYV-960: session_options.env carries resolved secrets (API tokens, PATs).
++// Never write env values to disk. Runtime callers re-supply the live env on
++// every ensureSession, and AcpRuntimeManager keeps it in memory for reconnects.
++function redactAcpxStateForDisk(acpx) {
++	if (!acpx || !acpx.session_options || acpx.session_options.env === void 0) return acpx;
++	const { env: _env, ...sessionOptions } = acpx.session_options;
++	const next = { ...acpx };
++	if (Object.values(sessionOptions).some((value) => value !== void 0)) next.session_options = sessionOptions;
++	else delete next.session_options;
++	return next;
++}
+ function serializeSessionRecordForDisk(record) {
+ 	const canonical = {
+ 		...record,
+@@ -996,7 +1007,7 @@ function serializeSessionRecordForDisk(record) {
+ 		cumulative_token_usage: canonical.cumulative_token_usage,
+ 		cumulative_cost: canonical.cumulative_cost,
+ 		request_token_usage: canonical.request_token_usage,
+-		acpx: canonical.acpx,
++		acpx: redactAcpxStateForDisk(canonical.acpx),
+ 		imported_from: canonical.importedFrom ? {
+ 			record_id: canonical.importedFrom.recordId,
+ 			cwd_original: canonical.importedFrom.cwdOriginal,
+@@ -1267,7 +1278,6 @@ function assignParsedSessionOptions(state, raw) {
+ 	assignSessionOptionAllowedTools(parsedSessionOptions, sessionOptions.allowed_tools);
+ 	assignSessionOptionMaxTurns(parsedSessionOptions, sessionOptions.max_turns);
+ 	assignSessionOptionSystemPrompt(parsedSessionOptions, sessionOptions.system_prompt);
+-	assignSessionOptionEnv(parsedSessionOptions, sessionOptions.env);
+ 	if (Object.keys(parsedSessionOptions).length > 0) state.session_options = parsedSessionOptions;
+ }
+ function assignSessionOptionModel(options, value) {
+@@ -1532,7 +1542,7 @@ const ZED_TAG_KEYS = /* @__PURE__ */ new Set([
  	"RedactedThinking",
  	"ToolUse"
  ]);
@@ -11,7 +46,7 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  const OPAQUE_VALUE_PATHS = /* @__PURE__ */ new Set([
  	"agent_capabilities",
  	"messages.Agent.content.ToolUse.input",
-@@ -2557,7 +2557,7 @@ function readCommandLineChar(state) {
+@@ -2557,7 +2567,7 @@ function readCommandLineChar(state) {
  		escaping: false,
  		hasPart: true
  	};
@@ -20,9 +55,10 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  		current: state.current,
  		quote: state.quote,
  		escaping: true,
-@@ -3959,7 +3959,24 @@ var AcpClient = class {
--		this.attachAgentLifecycleObservers(child);
-+		this.attachAgentLifecycleObservers(child);
+@@ -3957,9 +3967,26 @@ var AcpClient = class {
+ 		this.lastAgentExit = void 0;
+ 		this.lastKnownPid = child.pid ?? void 0;
+ 		this.attachAgentLifecycleObservers(child);
 +		if (this.options.onAgentSpawn) {
 +			try {
 +				if (typeof child.pid !== "number" || child.pid <= 0) {
@@ -46,7 +82,7 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  			if (!this.options.verbose) return;
  			process.stderr.write(chunk);
  		});
-@@ -3994,7 +4011,7 @@ var AcpClient = class {
+@@ -3994,7 +4021,7 @@ var AcpClient = class {
  			geminiAcp: isGeminiAcpCommand(spawnCommand, args),
  			copilotAcp: isCopilotAcpCommand(spawnCommand, args),
  			claudeAcp: isClaudeAcpCommand(spawnCommand, args),
@@ -56,7 +92,7 @@ index 243c9d13bcba520923b63adfddad75cf2d94362d..336a1699b80b9e99416f9da4346ca73e
  	}
  	logAgentLaunch(plan) {
 diff --git a/dist/runtime.d.ts b/dist/runtime.d.ts
-index ccdbe5b032521518022223733049b8b38793473b..3d4e04231e78efeecd8540735b08e1e43547ff2d 100644
+index ccdbe5b032521518022223733049b8b38793473b..39f2c719f0ff60726c207e9c9fd93a61f000653a 100644
 --- a/dist/runtime.d.ts
 +++ b/dist/runtime.d.ts
 @@ -266,6 +266,9 @@ type AcpRuntimeOptions = {
@@ -70,12 +106,36 @@ index ccdbe5b032521518022223733049b8b38793473b..3d4e04231e78efeecd8540735b08e1e4
      signal: AbortSignal;
    }) => Promise<AcpPermissionDecision | undefined>;
 diff --git a/dist/runtime.js b/dist/runtime.js
-index 6c9cc999e50a11c399c68b3a0f1b7af4bc2317c0..33b5054b2906502d1d4b512bfa259bd2ba5a9f05 100644
+index 6c9cc999e50a11c399c68b3a0f1b7af4bc2317c0..f223b0f132f594dbf73c3507eec3bd5468bef728 100644
 --- a/dist/runtime.js
 +++ b/dist/runtime.js
-@@ -744,7 +744,8 @@ var AcpRuntimeManager = class {
+@@ -739,12 +739,32 @@ var AcpRuntimeManager = class {
+ 	activeControllers = /* @__PURE__ */ new Map();
+ 	pendingPersistentClients = /* @__PURE__ */ new Map();
+ 	closingActiveRecords = /* @__PURE__ */ new Set();
++	liveSessionEnv = /* @__PURE__ */ new Map();
+ 	constructor(options, deps = {}) {
+ 		this.options = options;
  		this.deps = deps;
  	}
++	rememberLiveSessionEnv(recordId, sessionOptions) {
++		const env = sessionOptions?.env;
++		if (env && typeof env === "object" && Object.keys(env).length > 0) this.liveSessionEnv.set(recordId, { ...env });
++	}
++	withLiveSessionEnv(recordId, options) {
++		const liveEnv = this.liveSessionEnv.get(recordId);
++		if (!liveEnv) return options;
++		return {
++			...options,
++			sessionOptions: {
++				...options.sessionOptions,
++				env: {
++					...options.sessionOptions?.env,
++					...liveEnv
++				}
++			}
++		};
++	}
  	createClient(options) {
 -		return this.deps.clientFactory?.(options) ?? new AcpClient(options);
 +		const clientOptions = { ...options, onAgentStderr: this.options.onAgentStderr, onAgentSpawn: this.options.onAgentSpawn, spawnCwd: this.options.spawnCwd };
@@ -83,8 +143,51 @@ index 6c9cc999e50a11c399c68b3a0f1b7af4bc2317c0..33b5054b2906502d1d4b512bfa259bd2
  	}
  	async readPendingPersistentClient(record, options) {
  		const pendingClient = this.pendingPersistentClients.get(record.acpxRecordId);
+@@ -805,7 +825,7 @@ var AcpRuntimeManager = class {
+ 			sessionRecordId: record.acpxRecordId,
+ 			loadRecord: async (sessionRecordId) => await this.requireRecord(sessionRecordId),
+ 			saveRecord: async (connectedRecord) => await this.options.sessionStore.save(connectedRecord),
+-			createClient: (options) => this.createClient(options),
++			createClient: (options) => this.createClient(this.withLiveSessionEnv(record.acpxRecordId, options)),
+ 			mcpServers: [...this.options.mcpServers ?? []],
+ 			permissionMode: this.options.permissionMode,
+ 			nonInteractivePermissions: this.options.nonInteractivePermissions,
+@@ -832,6 +852,7 @@ var AcpRuntimeManager = class {
+ 			existing.closed = false;
+ 			existing.closedAt = void 0;
+ 			this.closingActiveRecords.delete(existing.acpxRecordId);
++			this.rememberLiveSessionEnv(existing.acpxRecordId, input.sessionOptions);
+ 			await this.options.sessionStore.save(existing);
+ 			return existing;
+ 		}
+@@ -856,6 +877,7 @@ var AcpRuntimeManager = class {
+ 				cwd,
+ 				session
+ 			});
++			this.rememberLiveSessionEnv(record.acpxRecordId, input.sessionOptions);
+ 			keepClientOpen = await this.keepPersistentClient(input.mode, record.acpxRecordId, client);
+ 			return record;
+ 		} finally {
+@@ -1027,7 +1049,7 @@ var AcpRuntimeManager = class {
+ 		return turn;
+ 	}
+ 	createTurnClient(record) {
+-		return this.createClient({
++		return this.createClient(this.withLiveSessionEnv(record.acpxRecordId, {
+ 			agentCommand: record.agentCommand,
+ 			cwd: record.cwd,
+ 			mcpServers: [...this.options.mcpServers ?? []],
+@@ -1036,7 +1058,7 @@ var AcpRuntimeManager = class {
+ 			onPermissionRequest: this.options.onPermissionRequest,
+ 			verbose: this.options.verbose,
+ 			sessionOptions: sessionOptionsFromRecord(record)
+-		});
++		}));
+ 	}
+ 	createRuntimeTurnCheckpoint(record, conversation, readAcpxState) {
+ 		return new LiveSessionCheckpoint({ save: async () => {
 diff --git a/dist/session-options-jkYbBxGE.d.ts b/dist/session-options-jkYbBxGE.d.ts
-index 9d37f377fb6a0828e0d2bc5a48754f3aa71509a4..680bc080fc5d6ffd266ed1b27d3d5056add9d980 100644
+index 9d37f377fb6a0828e0d2bc5a48754f3aa71509a4..67e76a67ef8259532cb02a39eedfab5061313136 100644
 --- a/dist/session-options-jkYbBxGE.d.ts
 +++ b/dist/session-options-jkYbBxGE.d.ts
 @@ -84,6 +84,9 @@ type AcpClientOptions = {
